@@ -1,5 +1,5 @@
 # BondLink customizations layered on top of ../multi-node/docker-compose.yml
-# (stock wazuh-docker v4.14.0). Ported from /src/wazuh-docker-4.10/multi-node,
+# (stock wazuh-docker v4.14.12). Ported from /src/wazuh-docker-4.10/multi-node,
 # organized the same way as the 5.0 port in wazuh-docker (5.0-align branch),
 # with the audit-identified bugs fixed along the way (see README.md).
 #
@@ -36,11 +36,9 @@ name: multi-node
 
 services:
   wazuh.master:
-    # Pinned by digest -- docker.io/wazuh/wazuh-manager:4.14.0 is a mutable
-    # tag that has changed content since this port was last validated
-    # (confirmed via `docker pull` reporting "Downloaded newer image").
+    # 4.14.12, pinned by its multi-arch index digest: upstream's tags are mutable.
     # Re-validate before ever bumping this.
-    image: wazuh/wazuh-manager@sha256:d2387a8304391600154c7b8604b390c8b798ec1403b5f1f707703bafdb230f84
+    image: wazuh/wazuh-manager@sha256:f7886406c49da4aa4fe3636f3e9e2d564c8b97c45e72c28d6c73f011114a2290
     extra_hosts:
       - "host.docker.internal:host-gateway"
     # Real values come from bondlink/.env.secrets (salt-rendered, gitignored --
@@ -93,7 +91,7 @@ services:
       - /mnt/backups:/mnt/backups:shared
 
   wazuh.worker:
-    image: wazuh/wazuh-manager@sha256:d2387a8304391600154c7b8604b390c8b798ec1403b5f1f707703bafdb230f84
+    image: wazuh/wazuh-manager@sha256:f7886406c49da4aa4fe3636f3e9e2d564c8b97c45e72c28d6c73f011114a2290
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
@@ -122,13 +120,9 @@ services:
       - /mnt/backups:/mnt/backups:shared
 
   wazuh1.indexer:
-    # Pinned by digest, not floating tag: docker.io/wazuh/wazuh-indexer:4.14.0
-    # is mutable and has changed content since this port was first validated
-    # (confirmed via `docker pull` reporting "Downloaded newer image" against
-    # a digest cached from a prior pull) -- an unpinned tag risks silently
-    # swapping in a build with a different internal config path convention
-    # on a routine `docker compose pull`. Re-validate before ever bumping this.
-    image: wazuh/wazuh-indexer@sha256:0f1eb6c22912ca7948679cc3eca05346464678a42cab5cf5b1e17b99659e3582
+    # 4.14.12, pinned by digest: an unpinned tag can swap in a build with a different
+    # internal config path on a routine `docker compose pull`. Re-validate before bumping.
+    image: wazuh/wazuh-indexer@sha256:0f2510adb97bd9fb7032138728c4cb71bc296824f6f399a7fd3412ff37b5dfcf
     environment:
       - OPENSEARCH_JAVA_OPTS=-Xms4g -Xmx4g
       - bootstrap.memory_lock=true
@@ -149,7 +143,7 @@ services:
       - /mnt/backups:/mnt/backups:shared
 
   wazuh2.indexer:
-    image: wazuh/wazuh-indexer@sha256:0f1eb6c22912ca7948679cc3eca05346464678a42cab5cf5b1e17b99659e3582
+    image: wazuh/wazuh-indexer@sha256:0f2510adb97bd9fb7032138728c4cb71bc296824f6f399a7fd3412ff37b5dfcf
     environment:
       - OPENSEARCH_JAVA_OPTS=-Xms4g -Xmx4g
       - bootstrap.memory_lock=true
@@ -168,7 +162,7 @@ services:
       - /mnt/backups:/mnt/backups:shared
 
   wazuh3.indexer:
-    image: wazuh/wazuh-indexer@sha256:0f1eb6c22912ca7948679cc3eca05346464678a42cab5cf5b1e17b99659e3582
+    image: wazuh/wazuh-indexer@sha256:0f2510adb97bd9fb7032138728c4cb71bc296824f6f399a7fd3412ff37b5dfcf
     environment:
       - OPENSEARCH_JAVA_OPTS=-Xms4g -Xmx4g
       - bootstrap.memory_lock=true
@@ -188,7 +182,7 @@ services:
 
   wazuh.dashboard:
     # Pinned by digest -- see wazuh.master above for why.
-    image: wazuh/wazuh-dashboard@sha256:ee2bad5f799e29a2a1ba218a634749a3bcd823e6f1aa09482b5d81bdba886b6c
+    image: wazuh/wazuh-dashboard@sha256:c4e3395ac49013d4d948ddbe90614927e6753462a6796c7deda393af94c3caf8
     # See wazuh.master above -- ${VAR} substitution from --env-file, not
     # env_file:, which multi-node/docker-compose.yml's own API_/DASHBOARD_
     # `environment:` entries would silently win over.

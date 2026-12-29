@@ -340,7 +340,7 @@ To pull in a newer upstream release (a later 4.14.x patch, or eventually the
 
 `wazuh.master`/`wazuh.worker`, `wazuh1/2/3.indexer`, and `wazuh.dashboard` are pinned by digest
 (`image: wazuh/wazuh-<component>@sha256:...`) rather than by the floating
-`4.14.0` tag. This isn't cosmetic: `docker pull` against all three
+version tag. This isn't cosmetic: `docker pull` against all three
 `wazuh/wazuh-*:4.14.0` tags on 2026-09-16 reported **"Downloaded newer
 image"** for every one of them, confirming Docker Hub had already served
 different content under the same tag than whatever was cached before —
@@ -351,17 +351,15 @@ the full investigation). An unpinned tag means a routine `docker compose
 pull` can silently swap in a build with different internal behavior with
 no changelog to check against.
 
-Current pinned digests (captured 2026-09-16, from `docker pull
-wazuh/wazuh-<component>:4.14.0` + `docker inspect ... --format
-'{{.RepoDigests}}'`):
-- `wazuh-manager`: `sha256:d2387a8304391600154c7b8604b390c8b798ec1403b5f1f707703bafdb230f84`
-- `wazuh-indexer`: `sha256:0f1eb6c22912ca7948679cc3eca05346464678a42cab5cf5b1e17b99659e3582`
-- `wazuh-dashboard`: `sha256:ee2bad5f799e29a2a1ba218a634749a3bcd823e6f1aa09482b5d81bdba886b6c`
+Current pinned digests (4.14.12, captured 2026-12-29 from `docker buildx imagetools
+inspect wazuh/wazuh-<component>:4.14.12`; each is a multi-arch index, amd64 and arm64):
+- `wazuh-manager`: `sha256:f7886406c49da4aa4fe3636f3e9e2d564c8b97c45e72c28d6c73f011114a2290`
+- `wazuh-indexer`: `sha256:0f2510adb97bd9fb7032138728c4cb71bc296824f6f399a7fd3412ff37b5dfcf`
+- `wazuh-dashboard`: `sha256:c4e3395ac49013d4d948ddbe90614927e6753462a6796c7deda393af94c3caf8`
 
-To intentionally move to a newer build, re-pull the tag, re-run
-`docker inspect wazuh/wazuh-<component>:4.14.0 --format
-'{{.RepoDigests}}'`, update the digest here and in every `image:` line
-above, and re-run the full validation pass before trusting it.
+To move to a newer build, take the index digest of the new tag from `docker buildx
+imagetools inspect wazuh/wazuh-<component>:<tag>`, update it here and in every `image:`
+line in `docker-compose.override.yml`, and re-run the validation before trusting it.
 
 **Real-world confirmation (2026-09-16)**: this exact drift caused a live
 production outage on the actual `prodops02` host running the old fork —
@@ -380,6 +378,22 @@ to), which is why this repo uses digest-pinning where possible (a fresh
 `docker pull` here does return a real digest) and `pull_policy: never`
 would be the fallback if that ever stops being true.
 
+## Live validation results (`v4.14.12`, arm64, fresh volumes)
+
+Run locally with the salt-rendered manager, worker, indexer and dashboard configs:
+
+- 3-node indexer cluster green (OpenSearch 2.19.8), all nodes `temp: hot`.
+- Master and worker daemons running and clustered; Filebeat reaches all three indexers and alerts are indexed.
+- `bondlink_audit_rules.xml` loads: an audit event with key `scope` matches rule 100800 at level 8.
+- API serves `wazuh.master.pem`, verified against `root-ca.pem` as `prodops02.bondlink.vpc`.
+- Dashboard login and its API connection work with `run_as: false`; an `admin_dn` snapshot succeeds.
+
+Not covered: starting 4.14.12 on volumes written by 4.14.0, and connected agents.
+
+**Gotcha**: `wazuh-apid` chowns its cert and key when they are not owned by uid 999, which fails on
+the `:ro` mounts and stops every master daemon. macOS bind mounts show them as root, so a local test
+needs the certs in a named volume with `wazuh.master*.pem` owned by 999.
+
 ## Live validation results (real `v4.14.0` containers)
 
 Brought the full stack up against real `wazuh/wazuh-manager`, `wazuh/wazuh-indexer`, and `wazuh/wazuh-dashboard` `4.14.0` images (not just `docker compose config`). Findings:
@@ -394,6 +408,6 @@ Brought the full stack up against real `wazuh/wazuh-manager`, `wazuh/wazuh-index
 
 **Initially misdiagnosed, corrected 2026-09-17**: our ported `ossec.conf` carried forward `<wodle name="cis-cat"><disabled>no</disabled>` from the source fork. The stock `wazuh-manager:4.14.0` image ships neither the CIS-CAT benchmark content (`wodles/ciscat`) nor a JRE (`wodles/java`) — confirmed both paths don't exist in the image, and also confirmed missing on production's real manager. Enabling it under this dev machine's QEMU x86_64-on-arm64 emulation appeared to segfault `wazuh-modulesd`, so it was disabled here for a while — but the very next paragraph (unchanged since the original testing) already showed that same segfault happens even with a completely bare, wodle-free config under this emulation, which in hindsight should have ruled out CIS-CAT as the cause from the start. Confirmed live on production's real x86_64 hardware: `wazuh-control status` shows `wazuh-modulesd` running fine with cis-cat enabled and the content missing — no crash, no cis-cat log activity at all (it just doesn't produce real scan results without the actual content, silently). Re-enabled for exact parity with production; see the comment in `config/wazuh_cluster/wazuh_manager.conf`.
 
-**Could not fully validate manager-daemon startup here — environment limitation, not a port defect**: `wazuh-modulesd` segfaults under this Mac's QEMU x86_64-on-arm64 emulation during its own pre-flight config self-test (`wazuh-modulesd -t`), which blocks `wazuh-control` from starting *any* manager daemon (analysisd, remoted, etc. — confirmed via `wazuh-control status`). Isolated this by testing `wazuh-modulesd -t` against a bare-minimum config with no wodles at all — it segfaults identically regardless of cis-cat's state, confirming this is a pure emulation artifact, not caused by our config content. `wazuh-analysisd -t` and `wazuh-logcollector -t` both pass cleanly against our real config. `wazuh/wazuh-manager:4.14.0` is a single-platform (amd64-only) image (`docker manifest inspect` confirms no arm64 variant), so this emulation path is unavoidable on Apple Silicon and does not reproduce on real x86_64 hardware (confirmed on production). If you need to validate manager-daemon startup locally, do it on an amd64 host/VM rather than under QEMU emulation.
+**Could not fully validate manager-daemon startup here — environment limitation, not a port defect**: `wazuh-modulesd` segfaults under this Mac's QEMU x86_64-on-arm64 emulation during its own pre-flight config self-test (`wazuh-modulesd -t`), which blocks `wazuh-control` from starting *any* manager daemon (analysisd, remoted, etc. — confirmed via `wazuh-control status`). Isolated this by testing `wazuh-modulesd -t` against a bare-minimum config with no wodles at all — it segfaults identically regardless of cis-cat's state, confirming this is a pure emulation artifact, not caused by our config content. `wazuh-analysisd -t` and `wazuh-logcollector -t` both pass cleanly against our real config. `wazuh/wazuh-manager:4.14.0` is amd64-only, so this applied to that image alone: 4.14.12 is multi-arch and its manager daemons start natively on Apple Silicon.
 
 **Local-only test scaffolding** (not part of the actual port, kept for future testers on similar hardware): `bondlink/docker-compose.local-test-only.yml` + `bondlink/local-test-only/wazuh{1,2,3}.indexer.yml` disable `bootstrap.system_call_filter` for the indexer, working around this same host's kernel lacking `CONFIG_SECCOMP` (OrbStack's Linux VM). Also environment-only: `bootstrap.system_call_filter` is read directly from `opensearch.yml` at native bootstrap time, *before* the entrypoint's generic env-var-to-`-E`-flag passthrough runs — setting it as a plain `environment:` var reaches the container but has no effect, which is why this needed its own yml copy rather than a compose override.
