@@ -80,7 +80,7 @@ services:
       - ./config/wazuh_indexer_ssl_certs/wazuh.master.pem:/etc/ssl/filebeat.pem
       - ./config/wazuh_indexer_ssl_certs/wazuh.master-key.pem:/etc/ssl/filebeat.key
       # The API (55000) serves the same cert in place of the stock self-signed one, so
-      # clients verify it against root-ca.pem as prodops02.bondlink.vpc, its SAN.
+      # clients verify it against root-ca.pem as <host>.bondlink.vpc, its SAN.
       # Both files must stay readable by uid 999 (wazuh), as they are.
       - ./config/wazuh_indexer_ssl_certs/wazuh.master.pem:/var/ossec/api/configuration/ssl/server.crt:ro
       - ./config/wazuh_indexer_ssl_certs/wazuh.master-key.pem:/var/ossec/api/configuration/ssl/server.key:ro
@@ -244,16 +244,16 @@ services:
   # its own agents and writes its own alerts, which a master-only mount
   # misses. Each node's log volume is mounted under its own subdirectory
   # (matching cwagent.json's file_paths), and streams render as
-  # ${LOG_STREAM_PREFIX}_master / _worker in the one log group.
+  # <host>_master / <host>_worker in the one log group: the agent fills in
+  # {local_hostname}, which `uts: host` makes the Docker host's name.
   cloudwatch-agent:
     build:
       context: ../bondlink/build/cloudwatch-agent
       args:
         REGION: us-east-1
         LOG_GROUP_NAME: ProductionOSSEC
-        LOG_STREAM_PREFIX: prodops02
     image: bondlink/wazuh-cwagent:4.10-align
-    hostname: wazuh.cwagent
+    uts: host
     restart: always
     depends_on:
       - wazuh.master
