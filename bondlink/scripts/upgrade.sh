@@ -5,7 +5,7 @@
 # Usage (as root, on the wazuh-docker host):
 #   upgrade.sh check                                read-only: is this host ready?
 #   upgrade.sh pull                                 pull the images, test our config and rules in them
-#   upgrade.sh snapshot                             take an indexer snapshot (salt, shipped to S3)
+#   upgrade.sh snapshot                             take an indexer snapshot
 #   upgrade.sh deploy --yes                         indexers one by one, managers (archived first), dashboard
 #   upgrade.sh verify                               read-only: is the upgraded stack working?
 #   upgrade.sh rollback-managers <archive> --yes    put the managers' old volumes and image back
@@ -16,7 +16,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ENV_FILE=/etc/wazuh-docker-runtime/bondlink/.env.secrets
 RUNTIME_DIR=/etc/wazuh-docker-runtime
-# Not /mnt/backups: it is world-writable and synced to S3, and the archives hold agent keys.
+# Root-only, and outside the snapshot repository.
 ARCHIVE_ROOT=/var/backups/wazuh-upgrade
 CERTS="$ROOT/multi-node/config/wazuh_indexer_ssl_certs"
 SNAPSHOT_REPO=purgatory

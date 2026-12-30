@@ -338,34 +338,23 @@ To pull in a newer upstream release (a later 4.14.x patch, or eventually the
 
 ## Upgrading a running stack
 
-Salt updates the checkout but not the images; its managers are the exception, since a config or rules
-change recreates them on whatever the checkout pins. Run the upgrade soon after the merge reaches the host:
+Salt updates the checkout but not the images. To move the stack to the images the checkout pins, run
+on the host, from the checkout:
 
 ```bash
-cd /src/wazuh-docker-cluster
 sudo bondlink/scripts/upgrade.sh check      # read-only
 sudo bondlink/scripts/upgrade.sh pull       # also tests our config and rules in the new manager image
-sudo bondlink/scripts/upgrade.sh snapshot   # deploy needs one less than 4 hours old
+sudo bondlink/scripts/upgrade.sh snapshot
 sudo bondlink/scripts/upgrade.sh deploy --yes
 sudo bondlink/scripts/upgrade.sh verify
 ```
 
-`deploy` upgrades one indexer at a time and waits for its shards before the next. Indices without a
-replica (monitoring, statistics, inventory) are unavailable while their node restarts, so the cluster
-turns red for that time. It then stops both managers, archives their volumes to
-`/var/backups/wazuh-upgrade/<timestamp>`, and starts them on the new image. If it stops partway, fix
-the cause and run it again: it skips what is already upgraded.
+`deploy` upgrades one indexer at a time, then the managers, whose volumes it archives first, then the
+dashboard. If it stops partway, fix the cause and run it again: it skips what is already upgraded.
 
-The archives hold agent keys and API credentials. They are readable by root only; delete them once the
-upgrade is accepted. They leave out the vulnerability feed, which the manager downloads again, and the logs.
-
-**Rolling back the managers**: `sudo bondlink/scripts/upgrade.sh rollback-managers <archive> --yes`, then
-revert the image pins in git. Changes made since the archive (new agents, API users) are lost.
-
-**Rolling back the indexers** is manual and untested. OpenSearch does not start on data written by a
-newer version, so it means empty indexer volumes on the old image and a restore of the snapshot taken
-before the upgrade (`salt-call snapshot_index.restore`). Events indexed since that snapshot are lost, and the restore
-skips dot-prefixed indices, which hold the saved dashboards and the indexer's users.
+To roll the managers back, run `upgrade.sh rollback-managers <archive> --yes` and revert the image pins
+in git. Indexers do not start on data written by a newer version: rolling them back means empty volumes
+and a snapshot restore.
 
 ## Image pinning
 
@@ -416,15 +405,14 @@ Run locally with the salt-rendered manager, worker, indexer and dashboard config
 - 3-node indexer cluster green (OpenSearch 2.19.8), all nodes `temp: hot`.
 - Master and worker daemons running and clustered; Filebeat reaches all three indexers and alerts are indexed.
 - `bondlink_audit_rules.xml` loads: an audit event with key `scope` matches rule 100800 at level 8.
-- API serves `wazuh.master.pem`, verified against `root-ca.pem` as `prodops02.bondlink.vpc`.
+- API serves `wazuh.master.pem`, verified against `root-ca.pem` by its hostname.
 - Dashboard login and its API connection work with `run_as: false`; an `admin_dn` snapshot succeeds.
 
 `scripts/upgrade.sh` was run against a 4.14.0 stack holding data (4.14.0 emulated, 4.14.12 on arm64):
 the indexers, managers and dashboard upgraded in place with their data, and `rollback-managers`
 restored the 4.14.0 managers with their agent keys.
 
-Not covered: the amd64 images, connected agents, email delivery, the indexer rollback, and data of
-production's size.
+Not covered: the amd64 images, connected agents, email delivery, the indexer rollback, and large data.
 
 **Gotcha**: `wazuh-apid` chowns its cert and key when they are not owned by uid 999, which fails on
 the `:ro` mounts and stops every master daemon. macOS bind mounts show them as root, so a local test
