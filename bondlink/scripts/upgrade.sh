@@ -13,45 +13,23 @@
 # deploy skips services already on their pinned image, so it can be run again after a failure.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-ENV_FILE=/etc/wazuh-docker-runtime/bondlink/.env.secrets
-RUNTIME_DIR=/etc/wazuh-docker-runtime
+# shellcheck source=lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
 # Root-only, and outside the snapshot repository.
 ARCHIVE_ROOT=/var/backups/wazuh-upgrade
-CERTS="$ROOT/multi-node/config/wazuh_indexer_ssl_certs"
 SNAPSHOT_REPO=purgatory
 SNAPSHOT_MAX_AGE_HOURS=4
 MIN_FREE_GB=25
 NODE_TIMEOUT=600
 SETTLE_TIMEOUT=3600
 
-INDEXERS=(wazuh1.indexer wazuh2.indexer wazuh3.indexer)
-MANAGERS=(wazuh.master wazuh.worker)
 MANAGER_VOLUMES=(wazuh-api-configuration wazuh-etc wazuh-queue wazuh-var-multigroups wazuh-integrations
   wazuh-active-response wazuh-agentless wazuh-wodles filebeat-etc filebeat-var)
 
 FAILED=0
-ok() { echo "  ok    $*"; }
-warn() { echo "  WARN  $*"; }
 bad() { echo "  FAIL  $*"; FAILED=1; }
-die() { echo "error: $*" >&2; exit 1; }
-step() { echo; echo "== $*"; }
 
-compose() {
-  docker compose --env-file "$ENV_FILE" \
-    -f "$ROOT/multi-node/docker-compose.yml" -f "$ROOT/bondlink/docker-compose.override.yml" "$@"
-}
-
-# As the admin_dn client cert, through wazuh1.indexer's published port.
-api() {
-  local method="$1" path="$2"
-  shift 2
-  curl -sS --fail-with-body --max-time 60 -X "$method" -H 'Content-Type: application/json' \
-    --cacert "$CERTS/root-ca.pem" --cert "$CERTS/admin.pem" --key "$CERTS/admin-key.pem" \
-    --resolve wazuh1.indexer:9200:127.0.0.1 "https://wazuh1.indexer:9200/$path" "$@"
-}
-
-pinned_image() { compose config --format json | jq -er --arg s "$1" '.services[$s].image'; }
 container() { compose ps -aq "$1"; }
 running_image() {
   local id
@@ -61,7 +39,6 @@ running_image() {
 is_running() { [[ -n "$(compose ps -q --status running "$1")" ]]; }
 on_pinned_image() { is_running "$1" && [[ "$(running_image "$1")" == "$(pinned_image "$1")" ]]; }
 volume_dir() { docker volume inspect --format '{{.Mountpoint}}' "$(project)_$1"; }
-project() { compose config --format json | jq -er .name; }
 node_of() { echo "${1#wazuh.}"; } # wazuh.master -> master, the prefix of its volumes
 
 active_agents() { # connected to either manager; only the master can list them
@@ -199,16 +176,6 @@ settled() {
     | ($versions | length) == 2
       and all($s[0][] | select(.state != "STARTED");
               .prirep == "r" and $primary["\(.index)/\(.shard)"] == ($versions | max_by(split(".") | map(tonumber))))' >/dev/null
-}
-
-wait_for() { # <seconds> <description> <command...>
-  local deadline=$((SECONDS + $1)) what="$2"
-  shift 2
-  until "$@"; do
-    ((SECONDS < deadline)) || return 1
-    sleep 5
-  done
-  ok "$what"
 }
 
 nodes_joined() { api GET _cluster/health 2>/dev/null | jq -e '.number_of_nodes == 3' >/dev/null 2>&1; }
@@ -351,7 +318,7 @@ cmd_verify() {
 
   step "Agents, dashboard and email"
   now="$(active_agents)"
-  before="$(find "$ARCHIVE_ROOT" -name active-agents 2>/dev/null | sort | tail -1)"
+  before="$({ find "$ARCHIVE_ROOT" -name active-agents 2>/dev/null || true; } | sort | tail -1)"
   if [[ -z "$before" ]]; then warn "$now active agents (no count from before the upgrade)"
   elif ((now >= $(<"$before"))); then ok "$now active agents ($(<"$before") before)"
   else bad "$now active agents, $(<"$before") before"; fi
@@ -397,9 +364,7 @@ cmd_rollback_managers() {
   echo "Rolled back. Revert the image pins in git too: the next recreate uses what the checkout pins."
 }
 
-[[ $EUID -eq 0 ]] || die "run as root: the certificates and volumes are not readable otherwise"
-for tool in docker jq curl zstd openssl; do command -v "$tool" >/dev/null || die "$tool is not installed"; done
-[[ -r "$ENV_FILE" ]] || die "$ENV_FILE not found: apply the salt wazuh-docker state first"
+preflight zstd
 
 cmd="${1:-}"
 shift || true

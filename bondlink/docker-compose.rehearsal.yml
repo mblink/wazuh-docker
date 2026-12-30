@@ -1,0 +1,23 @@
+# Keeps a rehearsal quiet: scripts/rehearse.sh merges this over docker-compose.override.yml when it
+# starts a copy of a running stack. It writes the files in rehearsal/: the runtime configs with email off,
+# and with index lifecycle jobs off, which would delete old indices and post to their notification channel.
+# Compose replaces a mount that has the same target.
+services:
+  wazuh.master:
+    volumes:
+      - /etc/wazuh-docker-runtime/rehearsal/wazuh_manager.conf:/wazuh-config-mount/etc/ossec.conf
+  wazuh.worker:
+    volumes:
+      - /etc/wazuh-docker-runtime/rehearsal/wazuh_worker.conf:/wazuh-config-mount/etc/ossec.conf
+  wazuh1.indexer:
+    volumes:
+      - /etc/wazuh-docker-runtime/rehearsal/wazuh1.indexer.yml:/usr/share/wazuh-indexer/config/opensearch.yml
+  wazuh2.indexer:
+    volumes:
+      - /etc/wazuh-docker-runtime/rehearsal/wazuh2.indexer.yml:/usr/share/wazuh-indexer/config/opensearch.yml
+  wazuh3.indexer:
+    volumes:
+      - /etc/wazuh-docker-runtime/rehearsal/wazuh3.indexer.yml:/usr/share/wazuh-indexer/config/opensearch.yml
+
+  cloudwatch-agent:
+    profiles: [not-in-rehearsal]

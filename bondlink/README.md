@@ -356,6 +356,33 @@ To roll the managers back, run `upgrade.sh rollback-managers <archive> --yes` an
 in git. Indexers do not start on data written by a newer version: rolling them back means empty volumes
 and a snapshot restore.
 
+## Rehearsing a move to another host
+
+`scripts/rehearse.sh` starts a copy of a running stack on a new host. It copies from a disk image of the
+old host (an EBS volume made from a snapshot), so the running stack is not touched. On the new host, with
+that volume attached and this stack's configuration applied, from the checkout:
+
+```bash
+sudo bondlink/scripts/rehearse.sh mount <volume id>   # read-only
+sudo bondlink/scripts/rehearse.sh copy                # volumes, snapshots, imports, certificates
+sudo bondlink/scripts/rehearse.sh cert                # adds this host's name to the master's certificate
+sudo bondlink/scripts/upgrade.sh pull
+sudo bondlink/scripts/rehearse.sh start
+sudo bondlink/scripts/upgrade.sh verify
+```
+
+`start` leaves out `cloudwatch-agent` and turns off email and the index lifecycle jobs, which would delete
+old indices and post to their notification channel (`docker-compose.rehearsal.yml`). The vulnerability feed
+is not copied: the managers download it again.
+
+To repeat it with newer data: `rehearse.sh stop`, `rehearse.sh unmount`, attach the new volume, then `mount`
+and `copy`. `copy` replaces what the rehearsal wrote and keeps the reissued certificate.
+
+- Do not reboot the new host while the volume is attached: its filesystem labels are the same as the host's.
+- `copy`, `start` and `stop` refuse to run where the snapshot timers are enabled, which marks the host in service.
+- While the rehearsal runs, do not apply a manager configuration or rules change through Salt: it recreates
+  the managers with email on.
+
 ## Image pinning
 
 `wazuh.master`/`wazuh.worker`, `wazuh1/2/3.indexer`, and `wazuh.dashboard` are pinned by digest
@@ -435,3 +462,6 @@ Brought the full stack up against real `wazuh/wazuh-manager`, `wazuh/wazuh-index
 **Could not fully validate manager-daemon startup here — environment limitation, not a port defect**: `wazuh-modulesd` segfaults under this Mac's QEMU x86_64-on-arm64 emulation during its own pre-flight config self-test (`wazuh-modulesd -t`), which blocks `wazuh-control` from starting *any* manager daemon (analysisd, remoted, etc. — confirmed via `wazuh-control status`). Isolated this by testing `wazuh-modulesd -t` against a bare-minimum config with no wodles at all — it segfaults identically regardless of cis-cat's state, confirming this is a pure emulation artifact, not caused by our config content. `wazuh-analysisd -t` and `wazuh-logcollector -t` both pass cleanly against our real config. `wazuh/wazuh-manager:4.14.0` is amd64-only, so this applied to that image alone: 4.14.12 is multi-arch and its manager daemons start natively on Apple Silicon.
 
 **Local-only test scaffolding** (not part of the actual port, kept for future testers on similar hardware): `bondlink/docker-compose.local-test-only.yml` + `bondlink/local-test-only/wazuh{1,2,3}.indexer.yml` disable `bootstrap.system_call_filter` for the indexer, working around this same host's kernel lacking `CONFIG_SECCOMP` (OrbStack's Linux VM). Also environment-only: `bootstrap.system_call_filter` is read directly from `opensearch.yml` at native bootstrap time, *before* the entrypoint's generic env-var-to-`-E`-flag passthrough runs — setting it as a plain `environment:` var reaches the container but has no effect, which is why this needed its own yml copy rather than a compose override.
+
+`scripts/rehearse.sh` was run against a disk image of a small 4.14.12 stack, on arm64: agent keys and indices
+came across, the API served the reissued certificate, and an index due for deletion by its lifecycle policy stayed.
