@@ -1,5 +1,6 @@
-# Points the stock cert generator at bondlink/config/certs.yml (which sets
-# wazuh.master's address to prodops02.bondlink.vpc) instead of multi-node/config/certs.yml.
+# Points the stock cert generator at bondlink/config/certs.yml instead of
+# multi-node/config/certs.yml, with wazuh.master's address set to
+# <host>.bondlink.vpc. Run it on the host that will serve the stack.
 #
 # Usage (from the repo root):
 #   docker compose \
@@ -11,6 +12,16 @@
 # where multi-node/docker-compose.yml already expects it.
 services:
   generator:
+    # The container sees the Docker host's name; Docker refuses `hostname:` with it.
+    hostname: !reset null
+    uts: host
+    entrypoint:
+      - /bin/bash
+      - -euc
+      - |
+        mkdir -p /config
+        sed "s/__HOST__/$$(uname -n | cut -d. -f1)/" /certs.yml.template > /config/certs.yml
+        exec /entrypoint.sh
     volumes: !override
-      - ../bondlink/config/certs.yml:/config/certs.yml
+      - ../bondlink/config/certs.yml:/certs.yml.template:ro
       - ./config/wazuh_indexer_ssl_certs/:/certificates/

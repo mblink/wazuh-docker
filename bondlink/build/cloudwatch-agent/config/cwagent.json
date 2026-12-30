@@ -12,7 +12,7 @@
           {
             "file_path": "/var/ossec/logs/master/alerts/alerts.json",
             "log_group_name": "ProductionOSSEC",
-            "log_stream_name": "master",
+            "log_stream_name": "{local_hostname}_master",
             "timezone": "UTC",
             "timestamp_format": "%Y-%m-%dT%H:%M:%S.%f%z",
             "retention_in_days": 14
@@ -20,7 +20,7 @@
           {
             "file_path": "/var/ossec/logs/worker/alerts/alerts.json",
             "log_group_name": "ProductionOSSEC",
-            "log_stream_name": "worker",
+            "log_stream_name": "{local_hostname}_worker",
             "timezone": "UTC",
             "timestamp_format": "%Y-%m-%dT%H:%M:%S.%f%z",
             "retention_in_days": 14

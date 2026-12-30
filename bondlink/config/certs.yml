@@ -12,7 +12,8 @@ nodes:
   # Use node_type only with more than one Wazuh manager
   server:
     - name: wazuh.master
-      ip: prodops02.bondlink.vpc
+      # docker-compose.certs.override.yml replaces __HOST__ with the Docker host's name.
+      ip: __HOST__.bondlink.vpc
       node_type: master
     - name: wazuh.worker
       ip: wazuh.worker
