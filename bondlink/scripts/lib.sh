@@ -3,6 +3,7 @@
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 RUNTIME_DIR=/etc/wazuh-docker-runtime
+REHEARSAL_DIR="$RUNTIME_DIR/rehearsal"
 ENV_FILE="$RUNTIME_DIR/bondlink/.env.secrets"
 CERTS="$ROOT/multi-node/config/wazuh_indexer_ssl_certs"
 COMPOSE_FILES=(-f "$ROOT/multi-node/docker-compose.yml" -f "$ROOT/bondlink/docker-compose.override.yml")

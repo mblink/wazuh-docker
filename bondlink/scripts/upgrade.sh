@@ -45,6 +45,12 @@ active_agents() { # connected to either manager; only the master can list them
   { compose exec -T wazuh.master /var/ossec/bin/agent_control -lc 2>/dev/null || true; } | awk '/, Active$/' | wc -l
 }
 
+is_rehearsal() { # the running master mounts the config that rehearse.sh start writes
+  local mounts
+  mounts="$(docker inspect --format '{{range .Mounts}}{{println .Source}}{{end}}' "$(container wazuh.master)" 2>/dev/null)" || return 1
+  grep -q "^$REHEARSAL_DIR/" <<<"$mounts"
+}
+
 latest_snapshot() {
   # A repository that does not exist yet answers 404: the same as no snapshot.
   { api GET "_snapshot/$SNAPSHOT_REPO/_all" 2>/dev/null || true; } |
@@ -314,10 +320,12 @@ cmd_verify() {
   v="$(api GET '_cluster/settings?flat_settings=true' | jq -r '.persistent["cluster.routing.allocation.enable"] // "default"')"
   if [[ "$v" == default ]]; then ok "shard allocation enabled"; else bad "shard allocation is still '$v'"; fi
   recent="$(api POST 'wazuh-alerts-4.x-*/_count' -d '{"query":{"range":{"timestamp":{"gte":"now-10m"}}}}' | jq .count)"
-  if ((recent > 0)); then ok "$recent alerts indexed in the last 10 minutes"; else bad "no alert indexed in the last 10 minutes"; fi
+  now="$(active_agents)"
+  if ((recent > 0)); then ok "$recent alerts indexed in the last 10 minutes"
+  elif ((now == 0)) && is_rehearsal; then warn "no alert indexed in the last 10 minutes: a rehearsal with no active agents"
+  else bad "no alert indexed in the last 10 minutes"; fi
 
   step "Agents, dashboard and email"
-  now="$(active_agents)"
   before="$({ find "$ARCHIVE_ROOT" -name active-agents 2>/dev/null || true; } | sort | tail -1)"
   if [[ -z "$before" ]]; then warn "$now active agents (no count from before the upgrade)"
   elif ((now >= $(<"$before"))); then ok "$now active agents ($(<"$before") before)"

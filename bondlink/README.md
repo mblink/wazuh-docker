@@ -373,7 +373,8 @@ sudo bondlink/scripts/upgrade.sh verify
 
 `start` leaves out `cloudwatch-agent` and turns off email and the index lifecycle jobs, which would delete
 old indices and post to their notification channel (`docker-compose.rehearsal.yml`). The vulnerability feed
-is not copied: the managers download it again.
+is not copied: the managers download it again. With no agent connected, `verify` only warns that no alert was
+indexed: connect one and run it again to test that path.
 
 To repeat it with newer data: `rehearse.sh stop`, `rehearse.sh unmount`, attach the new volume, then `mount`
 and `copy`. `copy` replaces what the rehearsal wrote and keeps the reissued certificate.

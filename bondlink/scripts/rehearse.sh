@@ -21,7 +21,6 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 SOURCE=/mnt/wazuh-source
-REHEARSAL_DIR="$RUNTIME_DIR/rehearsal"
 START_TIMEOUT=1800
 
 rehearsal_compose() { compose -f "$ROOT/bondlink/docker-compose.rehearsal.yml" "$@"; }
