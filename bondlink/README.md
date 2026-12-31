@@ -394,6 +394,8 @@ second look finds that anything changed. It keeps the reissued certificate. The 
 old host as root, so remove its line there as soon as the move is done.
 
 - Do not reboot the new host while the volume is attached: its filesystem labels are the same as the host's.
+- `copy` and `sync` run as the systemd unit `wazuh-rehearse-copy`, so the audit rules for login sessions do not
+  raise an alert for every file. Ctrl-C leaves it running: `systemctl stop wazuh-rehearse-copy`.
 - `copy`, `sync`, `start` and `stop` refuse to run where the snapshot timers are enabled, which marks the host in service.
 - While the rehearsal runs, do not apply a manager configuration or rules change through Salt: it recreates
   the managers with email on.

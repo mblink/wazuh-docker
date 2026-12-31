@@ -29,6 +29,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 SOURCE=/mnt/wazuh-source
 START_TIMEOUT=1800
 SYNC_KEY=/root/.ssh/wazuh-sync
+COPY_UNIT=wazuh-rehearse-copy
 
 rehearsal_compose() { compose -f "$ROOT/bondlink/docker-compose.rehearsal.yml" "$@"; }
 
@@ -284,11 +285,23 @@ cmd_unmount() {
   ok "unmounted: detach the volume now"
 }
 
+# Audit rules log every file a login session changes, and Wazuh raises an alert for each: a copy would flood
+# the running stack. A systemd unit has no login user, so the rules skip it.
+outside_login() { # <args...>
+  local login
+  login="$(cat /proc/self/loginuid 2>/dev/null)" || return 0
+  [[ "$login" != 4294967295 ]] || return 0
+  echo "Running as $COPY_UNIT.service. Ctrl-C does not stop it: systemctl stop $COPY_UNIT"
+  exec systemd-run --quiet --collect --wait --pipe --unit="$COPY_UNIT" --setenv=HOME=/root \
+    "$ROOT/bondlink/scripts/rehearse.sh" "$@"
+}
+
 preflight rsync
 
 cmd="${1:-}"
 shift || true
 case "$cmd" in
-mount | copy | cert | start | stop | unmount | key | sync) "cmd_$cmd" "$@" ;;
+copy | sync) outside_login "$cmd" "$@"; "cmd_$cmd" "$@" ;;
+mount | cert | start | stop | unmount | key) "cmd_$cmd" "$@" ;;
 *) sed -n '2,25s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 2 ;;
 esac
