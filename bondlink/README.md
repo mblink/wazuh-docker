@@ -379,8 +379,22 @@ indexed: connect one and run it again to test that path.
 To repeat it with newer data: `rehearse.sh stop`, `rehearse.sh unmount`, attach the new volume, then `mount`
 and `copy`. `copy` replaces what the rehearsal wrote and keeps the reissued certificate.
 
+For the move itself, `sync` copies from the old host over SSH, and only what changed since the last copy:
+
+```bash
+sudo bondlink/scripts/rehearse.sh stop
+sudo bondlink/scripts/rehearse.sh key                                  # prints a line for the old host's authorized_keys
+sudo bondlink/scripts/rehearse.sh sync <user@old host> <ssh port>           # the old stack can be running; repeat at will
+sudo bondlink/scripts/rehearse.sh sync <user@old host> <ssh port> --final   # after `docker compose down` there
+sudo bondlink/scripts/rehearse.sh key --delete
+```
+
+Start the new stack only on data from `--final`. It refuses to run while the old stack answers, and fails if a
+second look finds that anything changed. It keeps the reissued certificate. The key can read every file on the
+old host as root, so remove its line there as soon as the move is done.
+
 - Do not reboot the new host while the volume is attached: its filesystem labels are the same as the host's.
-- `copy`, `start` and `stop` refuse to run where the snapshot timers are enabled, which marks the host in service.
+- `copy`, `sync`, `start` and `stop` refuse to run where the snapshot timers are enabled, which marks the host in service.
 - While the rehearsal runs, do not apply a manager configuration or rules change through Salt: it recreates
   the managers with email on.
 
