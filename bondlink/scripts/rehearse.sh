@@ -12,6 +12,12 @@
 #   rehearse.sh stop                             remove the containers, keep the data
 #   rehearse.sh unmount                          unmount the copy, before detaching it
 #
+# For the move itself, after a rehearsal, straight from the old host:
+#   rehearse.sh key                              make a temporary SSH key, print the line that lets it read the old host
+#   rehearse.sh sync <user@host> <ssh port>      copy what changed; the old stack can be running
+#   rehearse.sh sync <user@host> <ssh port> --final   the same with the old stack down: the data to start on
+#   rehearse.sh key --delete                     delete the key here
+#
 # copy can be run again, from a newer copy, once the stack is stopped. Do not reboot while the copy is
 # attached: its filesystem labels are the same as this host's. While the stack is up, do not apply a
 # manager configuration or rules change: Salt recreates the managers with email on.
@@ -22,6 +28,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 SOURCE=/mnt/wazuh-source
 START_TIMEOUT=1800
+SYNC_KEY=/root/.ssh/wazuh-sync
 
 rehearsal_compose() { compose -f "$ROOT/bondlink/docker-compose.rehearsal.yml" "$@"; }
 
@@ -61,11 +68,17 @@ cmd_mount() {
   warn "do not reboot until it is unmounted and detached"
 }
 
+RSYNC=(-aHAXS --numeric-ids --delete)
+SOURCE_RUNNING=""
 sync_dir() { # <source> <target> [rsync option...]
   local src="$1" dst="$2" started=$SECONDS
   shift 2
   mkdir -p "$dst"
-  rsync -aHAXS --numeric-ids --delete "$@" "$src/" "$dst/"
+  rsync "${RSYNC[@]}" "$@" "$src/" "$dst/" || {
+    local code=$?
+    # 24: a file went away during the copy, as they do under a running stack.
+    [[ "$code" == 24 && -n "$SOURCE_RUNNING" ]] || die "rsync of $dst failed ($code)"
+  }
   ok "$dst ($((SECONDS - started))s)"
 }
 
@@ -77,8 +90,31 @@ clear_mounts() { # <volume directory>
   done < <(findmnt -rno TARGET | tac)
 }
 
+sync_data() { # <source prefix> <volume...>
+  local from="$1" project v name dir opts
+  shift
+  project="$(project)"
+  step "Volumes"
+  for v in "$@"; do
+    name="${project}_$v"
+    docker volume inspect "$name" >/dev/null 2>&1 ||
+      docker volume create --label "com.docker.compose.project=$project" \
+        --label "com.docker.compose.volume=$v" "$name" >/dev/null
+    opts=()
+    # The vulnerability feed is downloaded again when missing.
+    [[ "$v" != *-wazuh-queue ]] || opts=(--exclude=/vd/feed --exclude=/vd_updater)
+    dir="$(docker volume inspect --format '{{.Mountpoint}}' "$name")"
+    clear_mounts "$dir"
+    sync_dir "$from/var/lib/docker/volumes/$name/_data" "$dir" "${opts[@]}"
+  done
+
+  step "Snapshots and imports"
+  sync_dir "$from/mnt/backups" /mnt/backups
+  sync_dir "$from/var/wazuh/imports" /var/wazuh/imports
+}
+
 cmd_copy() {
-  local project v name dir volumes opts started=$SECONDS
+  local project v dir volumes started=$SECONDS
   mounted
   not_in_service
   stack_down
@@ -95,25 +131,64 @@ cmd_copy() {
   elif cmp -s "$SOURCE$CERTS/root-ca.pem" "$CERTS/root-ca.pem"; then ok "already here"
   else die "$CERTS holds another CA's certificates: move them away first"; fi
 
-  step "Volumes"
-  for v in "${volumes[@]}"; do
-    name="${project}_$v"
-    docker volume inspect "$name" >/dev/null 2>&1 ||
-      docker volume create --label "com.docker.compose.project=$project" \
-        --label "com.docker.compose.volume=$v" "$name" >/dev/null
-    opts=()
-    # The vulnerability feed is downloaded again when missing.
-    [[ "$v" != *-wazuh-queue ]] || opts=(--exclude=/vd/feed --exclude=/vd_updater)
-    dir="$(docker volume inspect --format '{{.Mountpoint}}' "$name")"
-    clear_mounts "$dir"
-    sync_dir "$SOURCE/var/lib/docker/volumes/$name/_data" "$dir" "${opts[@]}"
-  done
-
-  step "Snapshots and imports"
-  sync_dir "$SOURCE/mnt/backups" /mnt/backups
-  sync_dir "$SOURCE/var/wazuh/imports" /var/wazuh/imports
+  sync_data "$SOURCE" "${volumes[@]}"
   echo
   echo "Copied in $((SECONDS - started))s."
+}
+
+cmd_key() {
+  if [[ "${1:-}" == --delete ]]; then
+    rm -f "$SYNC_KEY" "$SYNC_KEY.pub"
+    ok "deleted here: remove its line from the old host's authorized_keys too"
+    return
+  fi
+  [[ $# -eq 0 ]] || die "usage: key [--delete]"
+  if [[ ! -f "$SYNC_KEY" ]]; then
+    install -d -m 0700 "$(dirname "$SYNC_KEY")"
+    ssh-keygen -q -t ed25519 -N '' -C "wazuh-sync $(hostname -s)" -f "$SYNC_KEY"
+  fi
+  echo "Add this line to ~/.ssh/authorized_keys on the old host, for a user with passwordless sudo there."
+  echo "It lets this host read every file on that one, and nothing else, until you remove it:"
+  echo
+  # sudo drops the variable that rrsync takes its command from.
+  echo "restrict,from=\"$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')\",command=\"sudo SSH_ORIGINAL_COMMAND=\\\"\$SSH_ORIGINAL_COMMAND\\\" rrsync -ro /\" $(<"$SYNC_KEY.pub")"
+}
+
+port_open() { timeout 5 bash -c '</dev/tcp/"$1"/"$2"' _ "$1" "$2" 2>/dev/null; }
+
+cmd_sync() {
+  local from="${1:-}" port="${2:-}" final="${3:-}" host volumes changed started=$SECONDS
+  [[ "$from" == ?*@?* && "$port" =~ ^[0-9]+$ && $# -le 3 && ( -z "$final" || "$final" == --final ) ]] ||
+    die "usage: sync <user@host> <ssh port> [--final]"
+  host="${from#*@}"
+  [[ -f "$SYNC_KEY" ]] || die "no $SYNC_KEY: run 'key' first"
+  not_in_service
+  stack_down
+  [[ -f "$CERTS/wazuh.master.pem" ]] || die "no certificates here: rehearse with 'copy' and 'cert' first"
+  grep -qx "DNS:$(host_name)" <<<"$(cert_names)" || die "the master's certificate does not name this host: run 'cert' first"
+  port_open "$host" "$port" || die "cannot reach $host:$port"
+  if [[ -z "$final" ]]; then SOURCE_RUNNING=1
+  elif port_open "$host" 1514 || port_open "$host" 9200; then die "the stack on $host is running: take it down before --final"; fi
+
+  RSYNC+=(-e "ssh -p $port -i $SYNC_KEY -o IdentitiesOnly=yes -o BatchMode=yes -o LogLevel=ERROR -o ServerAliveInterval=30")
+  mapfile -t volumes < <(compose config --volumes)
+  # The certificates are not copied: 'cert' reissued the one here.
+  sync_data "$from:" "${volumes[@]}"
+  echo
+  if [[ -z "$final" ]]; then
+    echo "Copied in $((SECONDS - started))s. Do not start on this data: it changed during the copy."
+    return
+  fi
+
+  # A second look finds nothing to copy unless something still writes there.
+  step "Check that the source did not change"
+  RSYNC+=(--dry-run --itemize-changes)
+  changed="$(sync_data "$from:" "${volumes[@]}")" || die "the check failed: $changed"
+  changed="$(grep -E '^([<>ch.*][^ ]{10}|\*deleting) ' <<<"$changed" || true)"
+  [[ -z "$changed" ]] || die "$host still writes to its data, so the copy is not usable: $(head -5 <<<"$changed")"
+  ok "nothing changed"
+  echo
+  echo "Copied and checked in $((SECONDS - started))s."
 }
 
 host_name() { echo "$(hostname -s)$(sed -n 's/^ *ip: __HOST__//p' "$ROOT/bondlink/config/certs.yml")"; }
@@ -214,6 +289,6 @@ preflight rsync
 cmd="${1:-}"
 shift || true
 case "$cmd" in
-mount | copy | cert | start | stop | unmount) "cmd_$cmd" "$@" ;;
-*) sed -n '2,19s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 2 ;;
+mount | copy | cert | start | stop | unmount | key | sync) "cmd_$cmd" "$@" ;;
+*) sed -n '2,25s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 2 ;;
 esac
